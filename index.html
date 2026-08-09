@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RUTUBE Watch Party</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101114;color:#f4f4f5;font:16px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{max-width:900px;margin:auto;padding:18px}h1{font-size:28px;margin:0 0 8px}.muted{color:#a1a1aa}.card{background:#18191d;border:1px solid #2b2d33;border-radius:16px;padding:16px;margin:14px 0}input,button{font:inherit;border-radius:10px;border:1px solid #3b3d45;padding:11px 12px}input{width:100%;background:#0f1013;color:#fff;margin:6px 0 10px}button{background:#26282e;color:#fff;cursor:pointer}button:disabled{opacity:.45}.row{display:flex;gap:8px;flex-wrap:wrap}.video{aspect-ratio:16/9;background:#000;border-radius:12px;overflow:hidden}.video iframe{width:100%;height:100%;border:0}.status{margin-top:10px;color:#a1a1aa}.room{font-family:ui-monospace,monospace;font-size:18px}.ok{color:#86efac}.warn{color:#fbbf24}.danger{color:#fca5a5}.hidden{display:none}.copy{margin-top:8px}
+</style>
+</head>
+<body><main>
+<h1>RUTUBE Watch Party</h1>
+<p class="muted">Совместный просмотр RUTUBE без VPN: оба устройства получают видео напрямую от RUTUBE, а между ними передаются только команды синхронизации.</p>
+<div class="card" id="setup">
+<label>Ссылка на видео RUTUBE</label>
+<input id="url" placeholder="https://rutube.ru/video/.../">
+<div class="row"><button id="hostBtn">Создать комнату</button><button id="joinBtn">Войти в комнату</button></div>
+<p class="muted">Для приватного видео нужна полная ссылка с ключом доступа — RUTUBE требует его и для embed.</p>
+</div>
+<div class="card hidden" id="roomCard">
+<div>Комната: <span class="room" id="roomId"></span></div>
+<button class="copy" id="copyBtn">Скопировать ссылку-приглашение</button>
+<div class="status" id="status">Подключение…</div>
+</div>
+<div class="card hidden" id="playerCard">
+<div class="video"><iframe id="player" allow="clipboard-write; autoplay" allowfullscreen></iframe></div>
+<div class="row" style="margin-top:10px"><button id="play">▶ Пуск</button><button id="pause">⏸ Пауза</button><button id="back">↶ 10 сек</button><button id="forward">↷ 10 сек</button><button id="sync">Синхронизировать</button></div>
+<p class="muted" id="info">Ожидаем второй телефон…</p>
+</div>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);let peer,conn,isHost=false,ready=false,remoteAction=false,currentTime=0,room='';
+function videoId(raw){try{const u=new URL(raw);let m=u.pathname.match(/(?:video|shorts)\/([a-f0-9]{32})/i);return m?m[1]:null}catch{return null}}
+function playerCommand(type,data={}){$('player').contentWindow.postMessage(JSON.stringify({type:'player:'+type,data}),'*')}
+function parseIncoming(raw){try{return typeof raw==='string'?JSON.parse(raw):raw}catch{return null}}
+function send(msg){if(conn&&conn.open)conn.send(msg)}
+function updateStatus(t,cls=''){$('status').textContent=t;$('status').className='status '+cls}
+function loadPlayer(raw){const id=videoId(raw);if(!id){alert('Не удалось распознать ссылку RUTUBE. Нужна обычная ссылка вида rutube.ru/video/ID/.');return false}$('player').src='https://rutube.ru/play/embed/'+id; $('playerCard').classList.remove('hidden');return true}
+function makePeer(){return new Peer(undefined,{host:'0.peerjs.com',port:443,path:'/',secure:true,debug:0})}
+function setupConnection(c){conn=c;c.on('open',()=>{updateStatus('Второй участник подключён. Можно смотреть!','ok');$('info').textContent='Связь установлена. Управление можно делать с любого телефона.';send({type:'hello',time:currentTime,playing:false})});c.on('data',onRemote);c.on('close',()=>{updateStatus('Второй участник отключился.','warn')});c.on('error',e=>updateStatus('Ошибка соединения: '+e,'danger'))}
+function onRemote(m){if(!m||!m.type)return;remoteAction=true; if(m.type==='state'){playerCommand('setCurrentTime',{time:m.time||0});if(m.playing)playerCommand('play');else playerCommand('pause')} if(m.type==='play'){playerCommand('setCurrentTime',{time:m.time||0});playerCommand('play')} if(m.type==='pause'){playerCommand('setCurrentTime',{time:m.time||0});playerCommand('pause')} if(m.type==='seek'){playerCommand('relativelySeek',{time:m.delta||0})} if(m.type==='sync'){playerCommand('setCurrentTime',{time:m.time||0});if(m.playing)playerCommand('play');else playerCommand('pause')} setTimeout(()=>remoteAction=false,300)}
+function share(){const u=new URL(location.href);u.searchParams.set('room',room);u.searchParams.set('video',$('url').value);navigator.clipboard?.writeText(u.toString()).then(()=>alert('Ссылка скопирована. Отправь её второму человеку.')).catch(()=>prompt('Скопируй ссылку:',u.toString()))}
+$('copyBtn').onclick=share;
+$('hostBtn').onclick=()=>{if(!loadPlayer($('url').value))return;isHost=true;peer=makePeer();peer.on('open',id=>{room=id;$('roomId').textContent=id;$('roomCard').classList.remove('hidden');$('setup').classList.add('hidden');updateStatus('Комната создана. Отправь ссылку-приглашение.');history.replaceState({},'',location.pathname+'?room='+encodeURIComponent(room)+'&video='+encodeURIComponent($('url').value))});peer.on('connection',setupConnection);peer.on('error',e=>updateStatus('PeerJS: '+e.type,'danger'))};
+$('joinBtn').onclick=()=>{const r=prompt('Введи код комнаты:');if(!r)return;if(!loadPlayer($('url').value))return;room=r;peer=makePeer();peer.on('open',()=>{const c=peer.connect(room,{reliable:true});setupConnection(c);$('roomId').textContent=room;$('roomCard').classList.remove('hidden');$('setup').classList.add('hidden');});peer.on('error',e=>updateStatus('Не удалось подключиться: '+e.type,'danger'))};
+$('play').onclick=()=>{playerCommand('play');send({type:'play',time:currentTime})};$('pause').onclick=()=>{playerCommand('pause');send({type:'pause',time:currentTime})};$('back').onclick=()=>{playerCommand('relativelySeek',{time:-10});send({type:'seek',delta:-10})};$('forward').onclick=()=>{playerCommand('relativelySeek',{time:10});send({type:'seek',delta:10})};$('sync').onclick=()=>send({type:'sync',time:currentTime,playing:lastState==='playing'});
+let lastState='paused';window.addEventListener('message',e=>{const m=parseIncoming(e.data);if(!m||!m.type||!m.type.startsWith('player:'))return;if(m.type==='player:ready'){ready=true;updateStatus('RUTUBE-плеер готов.','ok')}if(m.type==='player:currentTime'){currentTime=Number(m.data?.time||0)}if(m.type==='player:changeState'){lastState=m.data?.state||lastState;if(!remoteAction&&(lastState==='playing'||lastState==='paused'))send({type:lastState,time:currentTime})}});
+(function auto(){const p=new URLSearchParams(location.search);const r=p.get('room'),v=p.get('video');if(v)$('url').value=v;if(r&&v){setTimeout(()=>{$('joinBtn').click()},250)}})();
+</script></main></body></html>
